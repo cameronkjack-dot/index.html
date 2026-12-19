@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ru's Cooking Book">
+<title>Ru's Cooking Book</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#1a1030;--card:#2a1b4d;--accent:#9dff6b;--text:#f3ecff;--muted:#a995d6}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,Inter,sans-serif;background:var(--bg);color:var(--text);padding-bottom:80px}
+header{padding:20px 16px 8px;font-size:24px;font-weight:700}
+header span{color:var(--accent)}
+.tab{display:none;padding:12px 16px}
+.tab.active{display:block}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;padding:16px;background:none;border:none;color:var(--muted);font-size:15px}
+nav button.active{color:var(--accent);font-weight:700}
+input,select,textarea{width:100%;padding:12px;margin:6px 0;border-radius:10px;border:1px solid #4a3a7a;background:var(--card);color:var(--text);font-size:16px}
+button.main{width:100%;padding:14px;margin-top:8px;border:none;border-radius:10px;background:var(--accent);color:#1a1030;font-weight:700;font-size:16px}
+.card{background:var(--card);border-radius:14px;margin:12px 0;overflow:hidden}
+.card img{width:100%;max-height:220px;object-fit:cover;display:block}
+.card .body{padding:12px}
+.tag{display:inline-block;background:#3d2a73;color:var(--accent);padding:2px 10px;border-radius:20px;font-size:12px;margin-bottom:6px}
+.muted{color:var(--muted);font-size:14px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:6px 0}
+.chip{padding:6px 14px;border-radius:20px;background:var(--card);color:var(--muted);white-space:nowrap;border:none;font-size:14px}
+.chip.active{background:var(--accent);color:#1a1030;font-weight:700}
+</style>
+</head>
+<body>
+<header>Ru's <span>Cooking Book</span></header>
+
+<div id="tab-book" class="tab active">
+  <div class="chips" id="chips"></div>
+  <div id="list"></div>
+</div>
+
+<div id="tab-add" class="tab">
+  <input id="title" placeholder="Recipe name">
+  <input id="group" placeholder="Group (e.g. Pasta, Baking, Dinner)">
+  <textarea id="comment" rows="3" placeholder="Your comments"></textarea>
+  <input id="photo" type="file" accept="image/*" capture="environment">
+  <button class="main" onclick="saveRecipe()">Save recipe</button>
+  <p class="muted" id="status"></p>
+</div>
+
+<div id="tab-find" class="tab">
+  <input id="q" placeholder="Search recipes online, e.g. chicken">
+  <button class="main" onclick="searchOnline()">Search</button>
+  <div id="results"></div>
+</div>
+
+<nav>
+  <button class="active" onclick="show('book',this)">My Book</button>
+  <button onclick="show('add',this)">Add</button>
+  <button onclick="show('find',this)">Find</button>
+</nav>
+
+<script>
+const SUPABASE_URL='https://xoqrgaytcejscsfpxdtr.supabase.co/rest/v1/';
+const SUPABASE_KEY='sb_publishable_7VMCrmZpH6FRiS2Xp8C_Bw_kr1-Hk2g';
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let recipes=[],activeGroup='All';
+
+function show(name,btn){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+  document.getElementById('tab-'+name).classList.add('active');
+  btn.classList.add('active');
+}
+
+async function loadRecipes(){
+  const {data}=await db.from('recipes').select('*').order('created_at',{ascending:false});
+  recipes=data||[];
+  renderChips();renderList();
+}
+
+function renderChips(){
+  const groups=['All',...new Set(recipes.map(r=>r.group_name).filter(Boolean))];
+  document.getElementById('chips').innerHTML=groups.map(g=>
+    `<button class="chip ${g===activeGroup?'active':''}" onclick="pickGroup('${g.replace(/'/g,"\\'")}')">${g}</button>`).join('');
+}
+
+function pickGroup(g){activeGroup=g;renderChips();renderList();}
+
+function renderList(){
+  const shown=recipes.filter(r=>activeGroup==='All'||r.group_name===activeGroup);
+  document.getElementById('list').innerHTML=shown.length?shown.map(r=>`
+    <div class="card">
+      ${r.photo_url?`<img src="${r.photo_url}">`:''}
+      <div class="body">
+        ${r.group_name?`<span class="tag">${r.group_name}</span>`:''}
+        <div><b>${r.title||'Untitled'}</b></div>
+        <div class="muted">${r.comment||''}</div>
+      </div>
+    </div>`).join(''):'<p class="muted">No recipes yet. Tap Add to save your first one!</p>';
+}
+
+async function saveRecipe(){
+  const status=document.getElementById('status');
+  const title=document.getElementById('title').value.trim();
+  if(!title){status.textContent='Give the recipe a name first.';return;}
+  status.textContent='Saving...';
+  let photo_url=null;
+  const file=document.getElementById('photo').files[0];
+  if(file){
+    const path=Date.now()+'-'+file.name.replace(/[^a-z0-9.]/gi,'_');
+    const up=await db.storage.from('recipe-photos').upload(path,file);
+    if(up.error){status.textContent='Photo upload failed: '+up.error.message;return;}
+    photo_url=db.storage.from('recipe-photos').getPublicUrl(path).data.publicUrl;
+  }
+  const {error}=await db.from('recipes').insert({
+    title,photo_url,
+    group_name:document.getElementById('group').value.trim(),
+    comment:document.getElementById('comment').value.trim()
+  });
+  if(error){status.textContent='Could not save: '+error.message;return;}
+  status.textContent='Saved!';
+  ['title','group','comment','photo'].forEach(i=>document.getElementById(i).value='');
+  loadRecipes();
+}
+
+async function searchOnline(){
+  const q=document.getElementById('q').value.trim();
+  const box=document.getElementById('results');
+  if(!q)return;
+  box.innerHTML='<p class="muted">Searching...</p>';
+  const res=await fetch('https://www.themealdb.com/api/json/v1/1/search.php?s='+encodeURIComponent(q));
+  const json=await res.json();
+  const meals=json.meals||[];
+  box.innerHTML=meals.length?meals.map(m=>`
+    <div class="card">
+      <img src="${m.strMealThumb}">
+      <div class="body">
+        <span class="tag">${m.strCategory||''}</span>
+        <div><b>${m.strMeal}</b></div>
+        <div class="muted">${m.strArea||''}</div>
+        ${m.strSource?`<a href="${m.strSource}" target="_blank" style="color:var(--accent)">Open recipe</a>`:''}
+      </div>
+    </div>`).join(''):'<p class="muted">Nothing found. Try another word.</p>';
+}
+
+loadRecipes();
+</script>
+</body>
+</html>
